@@ -1,6 +1,6 @@
 # Wider Frame
 
-A web page that measures the person in a photo and digitally widens their shoulders, biceps and jaw.
+A web page that measures the person in a photo and digitally changes their shoulders, clavicles, torso length, arms and jaw.
 
 - Body and face points come from Google's MediaPipe models, running in the browser.
 - The warp runs in WebGL. Photos are processed on the device and are not uploaded.

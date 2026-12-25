@@ -18,7 +18,8 @@
   #drop { text-align:center; padding:20px; }
   #drop p { color:var(--soft); margin:12px 0; }
   .photo { position:relative; line-height:0; }
-  .photo canvas { max-width:100%; max-height:74vh; display:block; }
+  .photo { align-self:end; }   /* feet stay put, so extra height shows at the top */
+  .photo canvas { display:block; }
   #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   button { font:inherit; color:var(--ink); background:transparent; border:1px solid var(--ink); padding:9px 15px; min-height:44px; cursor:pointer; }
   button:hover:not(:disabled) { background:#d5dcd8; }
@@ -29,6 +30,8 @@
   .row { display:flex; }
   .row button { flex:1; padding-inline:6px; }
   .row button + button { border-left:0; }
+  #levels { flex-wrap:wrap; }
+  #levels [data-level=frame] { flex:1 0 100%; border-left:1px solid var(--ink); border-top:0; }
   aside { display:grid; gap:20px; }
   h2 { font-size:17px; margin:0 0 8px; }
   dl { display:grid; grid-template-columns:1fr auto; gap:5px 12px; margin:0; }
@@ -75,26 +78,31 @@
         <button id="after" aria-pressed="true">After</button>
       </div>
       <div>
-        <h2>Measured from the photo</h2>
+        <h2>Measurements</h2>
         <dl>
           <dt>Shoulder to hip ratio</dt><dd id="mRatio"></dd>
           <dt>Jaw to cheekbone ratio</dt><dd id="mJaw"></dd>
+          <dt>Bideltoid width (estimate)</dt><dd id="mDelt"></dd>
         </dl>
       </div>
       <div>
         <h2>Strength</h2>
         <div class="row" role="group" aria-label="Strength" id="levels">
-          <button data-level="0.6" aria-pressed="false">Subtle</button>
-          <button data-level="1" aria-pressed="true">Auto</button>
-          <button data-level="1.6" aria-pressed="false">Strong</button>
+          <button data-level="1" aria-pressed="false">Subtle</button>
+          <button data-level="2" aria-pressed="true">Auto</button>
+          <button data-level="4" aria-pressed="false">Strong</button>
+          <button data-level="max" aria-pressed="false">Max</button>
+          <button data-level="frame" aria-pressed="false">Big frame</button>
         </div>
       </div>
       <div>
         <h2>Fine-tune</h2>
-        <label class="slider">Shoulders <output id="oShoulders"></output><input type="range" id="shoulders" min="0" max="25" step="0.5"></label>
-        <label class="slider">Biceps <output id="oBiceps"></output><input type="range" id="biceps" min="0" max="35" step="0.5"></label>
-        <label class="slider">Jaw <output id="oJaw"></output><input type="range" id="jaw" min="0" max="16" step="0.5"></label>
-        <label class="check"><input type="checkbox" id="showPoints"> Show measuring points</label>
+        <label class="slider">Shoulders <output id="oShoulders"></output><input type="range" id="shoulders" min="0" max="200" step="1"></label>
+        <label class="slider">Clavicles <output id="oClavicles"></output><input type="range" id="clavicles" min="-30" max="200" step="1"></label>
+        <label class="slider">Torso length <output id="oTorso"></output><input type="range" id="torso" min="0" max="200" step="1"></label>
+        <label class="slider">Whole arms <output id="oArms"></output><input type="range" id="arms" min="0" max="200" step="1"></label>
+        <label class="slider">Jaw <output id="oJaw"></output><input type="range" id="jaw" min="0" max="200" step="1"></label>
+        <label class="check"><input type="checkbox" id="showPoints"> Show measuring points (on Before)</label>
       </div>
       <div class="actions">
         <button class="main" id="download">Download image</button>
@@ -109,7 +117,9 @@
 const $ = id => document.getElementById(id);
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODELS = 'https://storage.googleapis.com/mediapipe-models';
-const SLIDERS = ['shoulders', 'biceps', 'jaw'];
+const SLIDERS = ['shoulders', 'arms', 'jaw'];      // set automatically
+const EXTRAS = ['clavicles', 'torso'];             // start at 0, only the person or a fixed look changes them
+const ALL_SLIDERS = [...SLIDERS, ...EXTRAS];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mid = (a, b) => ({ x:(a.x+b.x)/2, y:(a.y+b.y)/2 });
 const dist = (a, b) => Math.hypot(a.x-b.x, a.y-b.y);
@@ -145,6 +155,7 @@ async function findPoints(img) {
   const p = {
     shL:at(11), shR:at(12), nose:at(0),
     elL:seen(13) ? at(13) : null, elR:seen(14) ? at(14) : null,
+    wrL:seen(15) ? at(15) : null, wrR:seen(16) ? at(16) : null,
     hipL:seen(23) && seen(24) ? at(23) : null, hipR:seen(23) && seen(24) ? at(24) : null
   };
   // A face is tiny in a full-body photo, so zoom into the head before detecting it.
@@ -171,48 +182,111 @@ function calculate(p) {
   return {
     ratio, jawRatio:jaw,
     shoulders,
-    biceps: p.elL || p.elR ? clamp(shoulders * 1.5, 10, 22) : 0,   // arms keep pace with shoulders
+    arms: p.elL || p.elR ? clamp(shoulders * 1.5, 10, 22) : 0,   // arms keep pace with shoulders
     jaw: jaw ? clamp((0.92/jaw - 1) * 60, 3, 9) : 0
   };
 }
 
 /* ---------- Warping: for each output pixel, look up where it came from ---------- */
+// Each warp is defined by where body parts move TO, then inverted, so it cannot fold at any strength.
 const FRAG = `
 precision highp float;
 varying vec2 uv; uniform sampler2D tex; uniform vec2 size;
-uniform vec2 shMid, shAxis; uniform float shHalf, torso, kSh;
-uniform vec2 a1, b1, a2, b2; uniform float kA1, kA2;
+uniform float extra, pad;                    // canvas added on top, and on each side
+uniform vec2 shMid, shPos; uniform float shHalf, torso, kSh, kCl;
+uniform vec4 armCols, armRows;               // left xy, right zw: arm start/full x; hand y, fade end y
+uniform vec4 reach;                          // left xy, right zw: body edge, photo edge
+uniform vec2 outEdge;
+uniform vec2 a1, b1, c1, d1, a2, b2, c2, d2; uniform vec4 r1, r2; uniform float kA1, kA2;
 uniform vec2 jMid, jAxis; uniform float jHalf, kJ;
+uniform vec2 band; uniform vec4 sideL, sideR; uniform vec2 elbowY;
 
 vec2 down(vec2 u) { return vec2(-u.y, u.x); }
 
-vec2 shoulders(vec2 p) {
-  vec2 d = p - shMid; float x = dot(d, shAxis) / shHalf, y = dot(d, down(shAxis)) / shHalf;
-  float ax = abs(x);
-  float side = smoothstep(.2, 1.1, ax) * (1. - smoothstep(1.7, 3.6, ax));
-  float level = smoothstep(-.8, -.1, y) * (1. - smoothstep(.2, torso / shHalf, y));
-  return p - shAxis * sign(x) * kSh * shHalf * side * level;
+float rise(float s, float body, float arm, vec2 col, vec2 ramp) {
+  return mix(body * smoothstep(ramp.x, ramp.y, s), arm, smoothstep(col.x, col.y, s));
 }
-vec2 arm(vec2 p, vec2 a, vec2 b, float k) {
-  vec2 ab = b - a; float len = max(length(ab), 1.); vec2 u = ab / len;
-  float t = dot(p - a, u) / len;
-  if (k <= 0. || t <= 0. || t >= 1.) return p;
-  vec2 q = p - a - u * t * len; float n = length(q) / (len * .38);
-  float bump = pow(sin(3.14159 * t), 2.);
-  float inner = dot(q, a - shMid) < 0. ? .55 : 1.;   // go easier next to the chest
-  return p - q * k * inner * bump * exp(-n * n);
+// Body out to "edge" is pushed outward; the background from there to srcEnd is fitted into what is left.
+float unstretch(float x, float k, float body, float arm, vec2 col, vec2 ramp, float edge, float srcEnd, float outEnd) {
+  float top = edge + k * rise(edge, body, arm, col, ramp);
+  if (x >= top) return edge + (x - top) / max(outEnd - top, .001) * (srcEnd - edge);
+  float lo = 0., hi = edge;
+  for (int i = 0; i < 22; i++) {
+    float m = (lo + hi) * .5;
+    if (m + k * rise(m, body, arm, col, ramp) < x) lo = m; else hi = m;
+  }
+  return (lo + hi) * .5;
+}
+vec2 shoulders(vec2 p) {
+  vec2 d = (p - shPos) / shHalf; bool left = d.x < 0.;
+  vec2 col = left ? armCols.xy : armCols.zw, row = left ? armRows.xy : armRows.zw, rch = left ? reach.xy : reach.zw;
+  float top = smoothstep(-.8, -.1, d.y);
+  float body = top * (1. - smoothstep(.2, torso / shHalf, d.y));
+  float arm = max(body, top * (1. - smoothstep(row.x, row.y, d.y)));
+  // Clavicles move the shoulder joints and arms, but leave the ribcage alone.
+  // Shortening tapers down to the hips instead, so the arms never cut into the waist.
+  float clBody = kCl < 0. ? body : top * (1. - smoothstep(.15, 1.3, d.y));
+  float clArm = kCl < 0. ? body : max(clBody, arm);
+  float s = unstretch(abs(d.x), 1., kSh * body + kCl * clBody, kSh * arm + kCl * clArm, col, vec2(.2, 1.1), rch.x, rch.y, left ? outEdge.x : outEdge.y);
+  return vec2(shPos.x + (left ? -s : s) * shHalf, p.y);
+}
+// Above the band everything moves up by the added height, below it nothing moves.
+// In the arm columns the band sits under the hand, so arms move up without stretching.
+vec2 lengthen(vec2 p) {
+  if (extra <= 0.) return p;
+  float x = p.x - shMid.x; vec4 s = x < 0. ? sideL : sideR;
+  // Between armpit and elbow the band starts just below the slanted upper arm.
+  float slope = clamp((abs(x) - s.x) / (s.y - s.x), 0., 1.);
+  vec2 b = vec2(mix(band.x, x < 0. ? elbowY.x : elbowY.y, slope), band.y);
+  b = mix(b, s.zw, smoothstep(.6, 1., slope));
+  float t = clamp((p.y - b.x + extra) / (b.y - b.x + extra), 0., 1.);
+  if (t <= 0.) return vec2(p.x, p.y + extra);
+  if (t >= 1.) return p;
+  return vec2(p.x, mix(b.x, b.y, t));
+}
+// Nearest point on one arm segment: xy = point, z = distance, w = position along it.
+vec4 nearest(vec2 p, vec2 a, vec2 b) {
+  vec2 ab = b - a; float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1.), 0., 1.);
+  vec2 c = a + ab * t; return vec4(c, length(p - c), t);
+}
+// Thickens deltoid, upper arm, forearm and hand by the same factor around the arm's centre line.
+// r holds the arm's radius at the shoulder, elbow, wrist and middle of the hand.
+vec2 arm(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d, vec4 r, float k) {
+  if (k <= 0.) return p;
+  vec4 u = nearest(p, a, b), f = nearest(p, b, c), h = nearest(p, c, d);
+  float near = min(u.z, min(f.z, h.z)), soft = r.y * .3;
+  vec3 w = exp(-(vec3(u.z, f.z, h.z) - near) / soft); w /= w.x + w.y + w.z;
+  vec2 centre = u.xy * w.x + f.xy * w.y + h.xy * w.z;
+  float rad = mix(r.x, r.y, u.w) * w.x + mix(r.y, r.z, f.w) * w.y + mix(r.z, r.w, h.w) * w.z;
+  vec2 q = p - centre; float n = length(q);
+  if (n < .001) return p;
+  // Scale evenly, and slide the bigger arm outward so it does not grow into the chest.
+  vec2 along = (b - a) / max(length(b - a), 1.) * w.x + (c - b) / max(length(c - b), 1.) * w.y + (d - c) / max(length(d - c), 1.) * w.z;
+  vec2 o = vec2(a.x < shMid.x ? -1. : 1., 0.);
+  o -= along * dot(o, along) / max(dot(along, along), .01);
+  float inner = min(k * .5, .35) * mix(1., smoothstep(0., .6, u.w), w.x);
+  vec2 slide = o * (k - inner) * rad;
+  float R = rad * (1. + k);
+  vec2 dir = q / n; float ds = dot(dir, slide);
+  float e = ds + sqrt(max(ds * ds + R * R - dot(slide, slide), 0.));   // edge of the enlarged arm in this direction
+  if (n <= e) return centre + (q - slide) / (1. + k);
+  float end = e + rad * mix(.8, 1.5, smoothstep(-.7, .7, dot(dir, o)));
+  if (n >= end) return p;
+  return centre + mix((dir * e - slide) / (1. + k), dir * end, (n - e) / (end - e));
 }
 vec2 jaw(vec2 p) {
   if (kJ <= 0.) return p;
   vec2 d = p - jMid; float x = dot(d, jAxis) / jHalf, y = dot(d, down(jAxis)) / jHalf;
-  float ax = abs(x);
-  float side = smoothstep(.3, 1., ax) * (1. - smoothstep(1.15, 2., ax));
-  float level = smoothstep(-.9, -.05, y) * (1. - smoothstep(.15, .95, y));
-  return p - jAxis * sign(x) * kJ * jHalf * side * level;
+  float level = smoothstep(-.9, -.2, y) * (1. - smoothstep(.3, 1.15, y)), end = 2. + kJ;
+  if (level <= 0. || abs(x) >= end) return p;
+  float s = unstretch(abs(x), kJ, level, level, vec2(1e5, 2e5), vec2(.3, 1.), 1.15, end, end);
+  return p + jAxis * sign(x) * (s - abs(x)) * jHalf;
 }
 void main() {
-  vec2 p = vec2(uv.x, 1. - uv.y) * size;
-  p = shoulders(p); p = arm(p, a1, b1, kA1); p = arm(p, a2, b2, kA2); p = jaw(p);
+  vec2 p = vec2(uv.x * (size.x + 2. * pad) - pad, (1. - uv.y) * (size.y + extra) - extra);
+  if (kSh > 0. || kCl != 0. || pad > 0.) p = shoulders(p);
+  p = lengthen(p); p = arm(p, a1, b1, c1, d1, r1, kA1); p = arm(p, a2, b2, c2, d2, r2, kA2); p = jaw(p);
+  p.x = size.x - abs(size.x - abs(p.x));     // mirror anything past the sides of the photo
   gl_FragColor = texture2D(tex, vec2(p.x / size.x, 1. - p.y / size.y));
 }`;
 const gl = $('view').getContext('webgl', { preserveDrawingBuffer:true });
@@ -243,49 +317,153 @@ function axis(a, b) {
   return [(b.x-a.x)/d, (b.y-a.y)/d];
 }
 
+const torsoLength = () => pts.hipL ? Math.abs(mid(pts.hipL, pts.hipR).y - mid(pts.shL, pts.shR).y) : 0;
+
+// Centre line and radii of one arm. Without a visible wrist it stops at the elbow.
+function armShape(sh, el, wr) {
+  if (!el) return null;
+  const up = dist(sh, el), low = wr ? dist(el, wr) : 0;
+  const c = wr ?? el, d = wr ? { x:wr.x + (wr.x-el.x)*0.4, y:wr.y + (wr.y-el.y)*0.4 } : el;
+  return { pts:[sh, el, c, d], r:[up*0.24, up*0.18, wr ? up*0.14 : up*0.18, wr ? Math.max(low*0.46, up*0.25) : up*0.18] };
+}
+
+function torsoBands(arms) {
+  const m = mid(pts.shL, pts.shR), T = torsoLength(), half = dist(pts.shL, pts.shR)/2;
+  const band = [m.y + T*0.15, Math.min(m.y + T*0.97, source.height)];   // never past the photo's bottom edge
+  const hipHalf = dist(pts.hipL, pts.hipR)/2;
+  const sides = { L:null, R:null };
+  for (const [sh, el, wr] of [[pts.shL, pts.elL, pts.wrL], [pts.shR, pts.elR, pts.wrR]]) {
+    if (!el || !wr) continue;
+    const sign = sh.x < m.x ? -1 : 1;
+    const full = Math.min((el.x-m.x)*sign, (wr.x-m.x)*sign) - dist(sh, el)*(0.16 + 0.18*Math.min(arms*0.5, 0.35));
+    if (full < hipHalf*1.3) continue;            // arm is in front of the body: can't be separated
+    const shape = armShape(sh, el, wr);
+    const hand = Math.max(el.y, shape.pts[3].y + shape.r[3]*(1 + arms));
+    sides[sign < 0 ? 'L' : 'R'] = [Math.min((sh.x-m.x)*sign - dist(sh, el)*0.17, full - half*0.15), full, Math.min(hand, source.height - T*0.1), Math.min(hand + T*0.9, source.height), Math.min(el.y, band[1] - T*0.2)];
+  }
+  return { band, sides };
+}
+
+// Everything the warp needs for a set of strengths (1 = +100%).
+function geometry(v) {
+  const m = mid(pts.shL, pts.shR), half = dist(pts.shL, pts.shR)/2;
+  const T = torsoLength() || half*2.6;
+  const extra = pts.hipL ? Math.round(torsoLength()*v.torso) : 0;
+  const { band, sides } = pts.hipL ? torsoBands(v.arms) : { band:[0, 1], sides:{ L:null, R:null } };
+  const g = { m, half, extra, band, sides, torso:T + extra, cols:[], rows:[], reach:[], out:[], pad:0 };
+  let need = 0, cropped = false;
+  const edges = [m.x/half, (source.width - m.x)/half];
+  for (const [i, key] of ['L', 'R'].entries()) {
+    const [sh, el, wr] = (pts.shL.x < m.x) === (i === 0) ? [pts.shL, pts.elL, pts.wrL] : [pts.shR, pts.elR, pts.wrR];
+    const out = q => q ? Math.abs(q.x - m.x)/half : 0;
+    const outer = Math.max(1.35, out(el) + 0.25, out(wr) + 0.25);
+    const shape = armShape(sh, el, wr);
+    const bulge = shape && v.arms ? Math.max(...shape.pts.map((q, n) => out(q) + shape.r[n]*(1 + 2*v.arms)/half)) + 0.1 : 0;
+    const edge = edges[i];
+    if (edge < outer) cropped = true;
+    const src = Math.max(edge, bulge + 0.15), body = Math.min(Math.max(1.7, outer + 0.1, bulge), src - 0.1);
+    g.reach.push(body, src);
+    const push = v.shoulders + Math.max(0, v.clavicles);
+    if (push || src > edge) need = Math.max(need, body + push + 0.4*(src - body) - edge);
+    const s = sides[key];
+    g.cols.push(...(s ? [s[0]/half, s[1]/half] : [1e5, 2e5]));
+    const hand = s ? (s[2] - m.y)/half : 0;
+    g.rows.push(hand, hand + T*0.6/half);
+  }
+  if (cropped) {                               // arms leave the frame: let the shoulders run out of it too
+    need = 0;
+    edges.forEach((e, i) => { g.reach[i*2+1] = e; g.reach[i*2] = Math.min(g.reach[i*2], e - 0.02); });
+  }
+  g.pad = Math.ceil(need*half);
+  g.out = edges.map(e => e + g.pad/half);
+  return g;
+}
+const strengths = on => Object.fromEntries(ALL_SLIDERS.map(id => [id, on && !$(id).disabled ? $(id).value/100 : 0]));
+
+// Before and after share one display scale, so added size is visible.
+function layout() {
+  if (!source) return;
+  const g = geometry(strengths(true)), h = source.height + g.extra;
+  const k = Math.min(1, ($('stage').clientWidth - 28)/(source.width + 2*g.pad), innerHeight*0.74/h);
+  $('view').style.width = $('view').width*k + 'px';
+  $('stage').style.minHeight = h*k + 30 + 'px';
+}
+addEventListener('resize', layout);
+
 function render() {
   if (!source || !pts) return;
-  const on = showAfter ? 1 : 0, val = id => on * $(id).value / 100;
-  const v2 = (n, p) => gl.uniform2f(U[n], p.x, p.y), f1 = (n, v) => gl.uniform1f(U[n], v);
-  const m = mid(pts.shL, pts.shR), half = dist(pts.shL, pts.shR)/2;
+  const v = strengths(showAfter), g = geometry(v);
+  const v2 = (n, p) => gl.uniform2f(U[n], p.x, p.y), f1 = (n, x) => gl.uniform1f(U[n], x);
+  const zero = { x:0, y:0 }, none = [1e6, 2e6, ...g.band];
   gl.uniform2f(U.size, source.width, source.height);
-  v2('shMid', m); gl.uniform2f(U.shAxis, ...axis(pts.shL, pts.shR));
-  f1('shHalf', half); f1('kSh', val('shoulders'));
-  f1('torso', Math.max(half, pts.hipL ? dist(m, mid(pts.hipL, pts.hipR)) : half*2.6));
-  const zero = { x:0, y:0 };
-  v2('a1', pts.shL); v2('b1', pts.elL ?? zero); f1('kA1', pts.elL ? val('biceps') : 0);
-  v2('a2', pts.shR); v2('b2', pts.elR ?? zero); f1('kA2', pts.elR ? val('biceps') : 0);
+  f1('extra', g.extra); f1('pad', g.pad);
+  v2('shMid', g.m); gl.uniform2f(U.shPos, g.m.x, g.m.y - g.extra);
+  f1('shHalf', g.half); f1('torso', Math.max(g.half, g.torso)); f1('kSh', v.shoulders); f1('kCl', v.clavicles);
+  gl.uniform4f(U.armCols, ...g.cols); gl.uniform4f(U.armRows, ...g.rows);
+  gl.uniform4f(U.reach, ...g.reach); gl.uniform2f(U.outEdge, ...g.out);
+  gl.uniform2f(U.band, ...g.band);
+  gl.uniform4f(U.sideL, ...(g.sides.L ?? none).slice(0, 4)); gl.uniform4f(U.sideR, ...(g.sides.R ?? none).slice(0, 4));
+  gl.uniform2f(U.elbowY, g.sides.L?.[4] ?? g.band[0], g.sides.R?.[4] ?? g.band[0]);
+  for (const [n, sh, el, wr] of [[1, pts.shL, pts.elL, pts.wrL], [2, pts.shR, pts.elR, pts.wrR]]) {
+    const shape = armShape(sh, el, wr);
+    ['a', 'b', 'c', 'd'].forEach((name, i) => v2(name + n, shape ? shape.pts[i] : zero));
+    gl.uniform4f(U['r' + n], ...(shape ? shape.r : [1, 1, 1, 1])); f1('kA' + n, shape ? v.arms : 0);
+  }
   if (pts.jawL) {
     v2('jMid', mid(pts.jawL, pts.jawR)); gl.uniform2f(U.jAxis, ...axis(pts.jawL, pts.jawR));
-    f1('jHalf', dist(pts.jawL, pts.jawR)/2); f1('kJ', val('jaw'));
+    f1('jHalf', dist(pts.jawL, pts.jawR)/2); f1('kJ', v.jaw);
   } else { f1('jHalf', 1); f1('kJ', 0); }
-  gl.viewport(0, 0, source.width, source.height);
+  const w = source.width + 2*g.pad, h = source.height + g.extra;
+  if ($('view').width !== w) $('view').width = w;
+  if ($('view').height !== h) $('view').height = h;
+  gl.viewport(0, 0, w, h);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  drawOverlay();
+  layout(); drawOverlay();
 }
 
 function drawOverlay() {
   const o = $('overlay'), c = o.getContext('2d');
   o.width = source.width; o.height = source.height;
-  if (!$('showPoints').checked) return;
+  if (!$('showPoints').checked || showAfter) return;
   const r = Math.max(3, source.width/170);
   c.strokeStyle = c.fillStyle = '#e2471f'; c.lineWidth = r/2;
-  for (const [a, b] of [['shL','shR'],['hipL','hipR'],['shL','elL'],['shR','elR'],['jawL','jawR'],['cheekL','cheekR']]) {
-    if (!pts[a] || !pts[b]) continue;
-    c.beginPath(); c.moveTo(pts[a].x, pts[a].y); c.lineTo(pts[b].x, pts[b].y); c.stroke();
-    for (const q of [pts[a], pts[b]]) { c.beginPath(); c.arc(q.x, q.y, r, 0, 7); c.fill(); }
+  for (const [i, j] of [['shL','shR'],['hipL','hipR'],['shL','elL'],['shR','elR'],['elL','wrL'],['elR','wrR'],['jawL','jawR'],['cheekL','cheekR']]) {
+    if (!pts[i] || !pts[j]) continue;
+    const [a, b] = [pts[i], pts[j]];
+    c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+    for (const q of [a, b]) { c.beginPath(); c.arc(q.x, q.y, r, 0, 7); c.fill(); }
   }
 }
 
 /* ---------- Page behaviour ---------- */
 function status(text, error = false) { $('status').textContent = text; $('status').classList.toggle('error', error); }
 
+let extrasFromLook = false;   // so leaving a look also undoes the extras it set
+// Fixed looks. Big frame: long clavicles, broad ribcage and long torso over unchanged hips.
+const LOOKS = {
+  frame: { shoulders:25, clavicles:40, torso:18, arms:25, jaw:10 },
+  max: { shoulders:200, clavicles:200, torso:200, arms:200, jaw:200 }
+};
 function setLevel(level) {
-  for (const id of SLIDERS) $(id).value = auto[id] * level;
-  for (const b of $('levels').children) b.setAttribute('aria-pressed', String(+b.dataset.level === level));
+  const look = LOOKS[level];
+  for (const id of SLIDERS) $(id).value = look ? look[id] : auto[id] * level;
+  if (look || extrasFromLook) for (const id of EXTRAS) $(id).value = look && !$(id).disabled ? look[id] : 0;
+  extrasFromLook = !!look;
+  for (const b of $('levels').children) b.setAttribute('aria-pressed', String(b.dataset.level === String(level)));
   readouts(); render();
 }
-function readouts() { for (const id of SLIDERS) $('o' + id[0].toUpperCase() + id.slice(1)).textContent = '+' + (+$(id).value).toFixed(1) + '%'; }
+const percent = v => (v < 0 ? '\u2212' : '+') + Math.abs(v).toFixed(0) + '%';
+// Estimated width across both deltoids, compared with the original photo.
+function bideltoid() {
+  const v = strengths(true), half = dist(pts.shL, pts.shR)/2;
+  const delts = [[pts.shL, pts.elL], [pts.shR, pts.elR]].map(([sh, el]) => (el ? dist(sh, el)*0.2 : half*0.3)/half);
+  const r = (delts[0] + delts[1])/2;
+  return (v.shoulders + v.clavicles + 1.07*r*(2*v.arms - Math.min(v.arms*0.5, 0.35))) / (1 + r) * 100;
+}
+function readouts() {
+  for (const id of ALL_SLIDERS) $('o' + id[0].toUpperCase() + id.slice(1)).textContent = percent(+$(id).value);
+  $('mDelt').textContent = percent(bideltoid());
+}
 function setView(after) {
   showAfter = after;
   $('after').setAttribute('aria-pressed', String(after)); $('before').setAttribute('aria-pressed', String(!after));
@@ -298,9 +476,11 @@ function show(img, points) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
   $('mRatio').textContent = auto.ratio ? auto.ratio.toFixed(2) : 'Hips not visible';
   $('mJaw').textContent = auto.jawRatio ? auto.jawRatio.toFixed(2) : 'Face not found';
-  $('jaw').disabled = !points.jawL; $('biceps').disabled = !(points.elL || points.elR);
+  $('jaw').disabled = !points.jawL; $('arms').disabled = !(points.elL || points.elR);
   $('drop').hidden = true; $('photo').hidden = false; $('controls').hidden = false;
-  setView(true); setLevel(1);
+  for (const id of EXTRAS) $(id).value = 0;
+  $('torso').disabled = !points.hipL;
+  setView(true); setLevel(2);
   const torso = points.hipL ? dist(mid(points.shL, points.shR), mid(points.hipL, points.hipR)) : 0;
   status(torso && dist(points.shL, points.shR) < torso*0.45
     ? 'You look turned to the side. A photo facing the camera will give a better result.'
@@ -315,7 +495,7 @@ async function open(file) {
     let bmp;
     try { bmp = await createImageBitmap(file); }
     catch { if (mine === job) status('This file could not be opened. Try a JPG or PNG.', true); return; }
-    const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
     const img = document.createElement('canvas');
     img.width = Math.round(bmp.width*k); img.height = Math.round(bmp.height*k);
     img.getContext('2d').drawImage(bmp, 0, 0, img.width, img.height);
@@ -351,7 +531,7 @@ function demoFigure() {
   return c;
 }
 const demoPoints = () => ({
-  shL:{x:508,y:320}, shR:{x:292,y:320}, elL:{x:554,y:490}, elR:{x:246,y:490}, hipL:{x:462,y:650}, hipR:{x:338,y:650},
+  shL:{x:508,y:320}, shR:{x:292,y:320}, elL:{x:554,y:490}, elR:{x:246,y:490}, wrL:{x:570,y:610}, wrR:{x:230,y:610}, hipL:{x:462,y:650}, hipR:{x:338,y:650},
   nose:{x:400,y:170}, jawL:{x:453,y:203}, jawR:{x:347,y:203}, cheekL:{x:463,y:150}, cheekR:{x:337,y:150}
 });
 
@@ -360,9 +540,10 @@ $('file').onchange = e => { open(e.target.files[0]); e.target.value = ''; };
 $('demo').onclick = () => { job++; show(demoFigure(), demoPoints()); };
 $('before').onclick = () => setView(false);
 $('after').onclick = () => setView(true);
-$('levels').onclick = e => { if (e.target.dataset.level) setLevel(+e.target.dataset.level); };
-$('showPoints').onchange = render;
-for (const id of SLIDERS) $(id).oninput = () => {
+$('levels').onclick = e => { if (e.target.dataset.level) { setView(true); setLevel(e.target.dataset.level); } };
+$('showPoints').onchange = e => setView(!e.target.checked);
+for (const id of ALL_SLIDERS) $(id).oninput = () => {
+  if (EXTRAS.includes(id)) extrasFromLook = false;
   for (const b of $('levels').children) b.setAttribute('aria-pressed', 'false');
   readouts(); setView(true);
 };
