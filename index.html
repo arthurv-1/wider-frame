@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wider Frame</title>
+<style>
+  :root { --bg:#e6eae7; --panel:#f6f8f6; --ink:#17201d; --soft:#55625c; --line:#b9c3bd; --hot:#c93a12; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif; }
+  main { max-width:1120px; margin:auto; padding:32px 20px 56px; }
+  h1 { font-size:clamp(34px,6vw,60px); line-height:1; margin:0 0 10px; font-stretch:condensed; letter-spacing:-.02em; text-wrap:balance; }
+  header p { margin:0 0 26px; max-width:56ch; color:var(--soft); }
+  .work { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:24px; align-items:start; }
+  .stage { min-height:460px; display:grid; place-items:center; background:var(--panel); border:1px solid var(--line); padding:14px; }
+  .stage.over { outline:3px solid var(--hot); }
+  #drop { text-align:center; padding:20px; }
+  #drop p { color:var(--soft); margin:12px 0; }
+  .photo { position:relative; line-height:0; }
+  .photo canvas { max-width:100%; max-height:74vh; display:block; }
+  #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  button { font:inherit; color:var(--ink); background:transparent; border:1px solid var(--ink); padding:9px 15px; min-height:44px; cursor:pointer; }
+  button:hover:not(:disabled) { background:#d5dcd8; }
+  button.main, button[aria-pressed=true] { background:var(--ink); color:#fff; }
+  button.main:hover:not(:disabled), button[aria-pressed=true]:hover { background:#33423c; }
+  button:disabled { opacity:.4; cursor:default; }
+  :focus-visible { outline:3px solid var(--hot); outline-offset:2px; }
+  .row { display:flex; }
+  .row button { flex:1; padding-inline:6px; }
+  .row button + button { border-left:0; }
+  aside { display:grid; gap:20px; }
+  h2 { font-size:17px; margin:0 0 8px; }
+  dl { display:grid; grid-template-columns:1fr auto; gap:5px 12px; margin:0; }
+  dt { color:var(--soft); } dd { margin:0; font-variant-numeric:tabular-nums; }
+  .slider { display:grid; grid-template-columns:1fr auto; margin-bottom:10px; }
+  .slider input { grid-column:1/-1; width:100%; accent-color:var(--hot); height:28px; }
+  output { font-variant-numeric:tabular-nums; }
+  .check { display:flex; gap:9px; align-items:center; }
+  .check input { width:19px; height:19px; accent-color:var(--hot); }
+  #status { min-height:24px; margin:12px 0 0; }
+  #status.error { color:#a32608; }
+  .actions { display:grid; gap:8px; }
+  footer { margin-top:28px; color:var(--soft); font-size:14px; max-width:75ch; }
+  @media (max-width:800px) { .work { grid-template-columns:minmax(0,1fr); } .stage { min-height:320px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>See yourself with a wider frame</h1>
+    <p>Add a photo. The page measures your shoulders, arms and jaw, then works out how far to widen each one.</p>
+  </header>
+
+  <div class="work">
+    <section>
+      <div class="stage" id="stage">
+        <div id="drop">
+          <button class="main" id="choose">Choose a photo</button>
+          <p>or drop one here. Facing the camera, arms slightly away from your body.</p>
+          <button id="demo">Try the drawn figure</button>
+        </div>
+        <div class="photo" id="photo" hidden>
+          <canvas id="view" role="img" aria-label="Your photo"></canvas>
+          <canvas id="overlay" aria-hidden="true"></canvas>
+        </div>
+      </div>
+      <p id="status" role="status"></p>
+      <input type="file" id="file" accept="image/*" hidden>
+    </section>
+
+    <aside id="controls" hidden>
+      <div class="row" role="group" aria-label="Compare">
+        <button id="before" aria-pressed="false">Before</button>
+        <button id="after" aria-pressed="true">After</button>
+      </div>
+      <div>
+        <h2>Measured from the photo</h2>
+        <dl>
+          <dt>Shoulder to hip ratio</dt><dd id="mRatio"></dd>
+          <dt>Jaw to cheekbone ratio</dt><dd id="mJaw"></dd>
+        </dl>
+      </div>
+      <div>
+        <h2>Strength</h2>
+        <div class="row" role="group" aria-label="Strength" id="levels">
+          <button data-level="0.6" aria-pressed="false">Subtle</button>
+          <button data-level="1" aria-pressed="true">Auto</button>
+          <button data-level="1.6" aria-pressed="false">Strong</button>
+        </div>
+      </div>
+      <div>
+        <h2>Fine-tune</h2>
+        <label class="slider">Shoulders <output id="oShoulders"></output><input type="range" id="shoulders" min="0" max="25" step="0.5"></label>
+        <label class="slider">Biceps <output id="oBiceps"></output><input type="range" id="biceps" min="0" max="35" step="0.5"></label>
+        <label class="slider">Jaw <output id="oJaw"></output><input type="range" id="jaw" min="0" max="16" step="0.5"></label>
+        <label class="check"><input type="checkbox" id="showPoints"> Show measuring points</label>
+      </div>
+      <div class="actions">
+        <button class="main" id="download">Download image</button>
+        <button id="another">Use another photo</button>
+      </div>
+    </aside>
+  </div>
+  <footer>Your photo is processed on this device and is not uploaded. For adults editing their own photos. This is a digital edit, not a prediction of training results.</footer>
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODELS = 'https://storage.googleapis.com/mediapipe-models';
+const SLIDERS = ['shoulders', 'biceps', 'jaw'];
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mid = (a, b) => ({ x:(a.x+b.x)/2, y:(a.y+b.y)/2 });
+const dist = (a, b) => Math.hypot(a.x-b.x, a.y-b.y);
+
+let source = null;   // canvas holding the original photo
+let pts = null;      // body points in photo pixels
+let auto = null;     // calculated widening, in percent
+let showAfter = true;
+let detectors = null;
+let job = 0;
+
+/* ---------- Finding the body ---------- */
+function loadDetectors() {
+  detectors ??= (async () => {
+    const { FilesetResolver, PoseLandmarker, FaceLandmarker } = await import(MP + '/vision_bundle.mjs');
+    const files = await FilesetResolver.forVisionTasks(MP + '/wasm');
+    const [pose, face] = await Promise.all([
+      PoseLandmarker.createFromOptions(files, { baseOptions:{ modelAssetPath:MODELS + '/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task' }, runningMode:'IMAGE', numPoses:1 }),
+      FaceLandmarker.createFromOptions(files, { baseOptions:{ modelAssetPath:MODELS + '/face_landmarker/face_landmarker/float16/1/face_landmarker.task' }, runningMode:'IMAGE', numFaces:1 })
+    ]);
+    return { pose, face };
+  })().catch(e => { detectors = null; throw e; });
+  return detectors;
+}
+
+async function findPoints(img) {
+  const { pose, face } = await loadDetectors();
+  const lm = pose.detect(img).landmarks[0];
+  if (!lm) return null;
+  const at = i => ({ x:lm[i].x*img.width, y:lm[i].y*img.height });
+  const seen = i => (lm[i].visibility ?? 1) > 0.5 && lm[i].x > -0.02 && lm[i].x < 1.02 && lm[i].y > -0.02 && lm[i].y < 1.02;
+  if (!seen(11) || !seen(12)) return null;
+  const p = {
+    shL:at(11), shR:at(12), nose:at(0),
+    elL:seen(13) ? at(13) : null, elR:seen(14) ? at(14) : null,
+    hipL:seen(23) && seen(24) ? at(23) : null, hipR:seen(23) && seen(24) ? at(24) : null
+  };
+  // A face is tiny in a full-body photo, so zoom into the head before detecting it.
+  const side = Math.max(dist(p.shL, p.shR) * 1.3, dist(at(7), at(8)) * 2.6);
+  const ox = p.nose.x - side/2, oy = p.nose.y - side*0.55;
+  const crop = document.createElement('canvas');
+  crop.width = crop.height = 512;
+  crop.getContext('2d').drawImage(img, ox, oy, side, side, 0, 0, 512, 512);
+  const f = face.detect(crop).faceLandmarks[0];
+  if (f) {
+    const g = i => ({ x:ox + f[i].x*side, y:oy + f[i].y*side });
+    Object.assign(p, { jawL:g(397), jawR:g(172), cheekL:g(454), cheekR:g(234) });
+  }
+  return p;
+}
+
+/* ---------- Calculating how much to widen ---------- */
+function calculate(p) {
+  const shoulder = dist(p.shL, p.shR);
+  const ratio = p.hipL ? shoulder / dist(p.hipL, p.hipR) : null;
+  const jaw = p.jawL ? dist(p.jawL, p.jawR) / dist(p.cheekL, p.cheekR) : null;
+  // Aim for a 2.0 joint-to-joint shoulder:hip ratio, going only part of the way there.
+  const shoulders = ratio ? clamp((2.0/ratio - 1) * 50, 6, 15) : 10;
+  return {
+    ratio, jawRatio:jaw,
+    shoulders,
+    biceps: p.elL || p.elR ? clamp(shoulders * 1.5, 10, 22) : 0,   // arms keep pace with shoulders
+    jaw: jaw ? clamp((0.92/jaw - 1) * 60, 3, 9) : 0
+  };
+}
+
+/* ---------- Warping: for each output pixel, look up where it came from ---------- */
+const FRAG = `
+precision highp float;
+varying vec2 uv; uniform sampler2D tex; uniform vec2 size;
+uniform vec2 shMid, shAxis; uniform float shHalf, torso, kSh;
+uniform vec2 a1, b1, a2, b2; uniform float kA1, kA2;
+uniform vec2 jMid, jAxis; uniform float jHalf, kJ;
+
+vec2 down(vec2 u) { return vec2(-u.y, u.x); }
+
+vec2 shoulders(vec2 p) {
+  vec2 d = p - shMid; float x = dot(d, shAxis) / shHalf, y = dot(d, down(shAxis)) / shHalf;
+  float ax = abs(x);
+  float side = smoothstep(.2, 1.1, ax) * (1. - smoothstep(1.7, 3.6, ax));
+  float level = smoothstep(-.8, -.1, y) * (1. - smoothstep(.2, torso / shHalf, y));
+  return p - shAxis * sign(x) * kSh * shHalf * side * level;
+}
+vec2 arm(vec2 p, vec2 a, vec2 b, float k) {
+  vec2 ab = b - a; float len = max(length(ab), 1.); vec2 u = ab / len;
+  float t = dot(p - a, u) / len;
+  if (k <= 0. || t <= 0. || t >= 1.) return p;
+  vec2 q = p - a - u * t * len; float n = length(q) / (len * .38);
+  float bump = pow(sin(3.14159 * t), 2.);
+  float inner = dot(q, a - shMid) < 0. ? .55 : 1.;   // go easier next to the chest
+  return p - q * k * inner * bump * exp(-n * n);
+}
+vec2 jaw(vec2 p) {
+  if (kJ <= 0.) return p;
+  vec2 d = p - jMid; float x = dot(d, jAxis) / jHalf, y = dot(d, down(jAxis)) / jHalf;
+  float ax = abs(x);
+  float side = smoothstep(.3, 1., ax) * (1. - smoothstep(1.15, 2., ax));
+  float level = smoothstep(-.9, -.05, y) * (1. - smoothstep(.15, .95, y));
+  return p - jAxis * sign(x) * kJ * jHalf * side * level;
+}
+void main() {
+  vec2 p = vec2(uv.x, 1. - uv.y) * size;
+  p = shoulders(p); p = arm(p, a1, b1, kA1); p = arm(p, a2, b2, kA2); p = jaw(p);
+  gl_FragColor = texture2D(tex, vec2(p.x / size.x, 1. - p.y / size.y));
+}`;
+const gl = $('view').getContext('webgl', { preserveDrawingBuffer:true });
+const U = {};
+function setupGL() {
+  const prog = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, 'attribute vec2 pos; varying vec2 uv; void main(){ uv = pos*.5+.5; gl_Position = vec4(pos,0,1); }'], [gl.FRAGMENT_SHADER, FRAG]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(prog, s);
+  }
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'pos');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const count = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < count; i++) { const n = gl.getActiveUniform(prog, i).name; U[n] = gl.getUniformLocation(prog, n); }
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+}
+
+// Axis always runs left to right in the image, so "down" points towards the feet.
+function axis(a, b) {
+  if (a.x > b.x) [a, b] = [b, a];
+  const d = dist(a, b) || 1;
+  return [(b.x-a.x)/d, (b.y-a.y)/d];
+}
+
+function render() {
+  if (!source || !pts) return;
+  const on = showAfter ? 1 : 0, val = id => on * $(id).value / 100;
+  const v2 = (n, p) => gl.uniform2f(U[n], p.x, p.y), f1 = (n, v) => gl.uniform1f(U[n], v);
+  const m = mid(pts.shL, pts.shR), half = dist(pts.shL, pts.shR)/2;
+  gl.uniform2f(U.size, source.width, source.height);
+  v2('shMid', m); gl.uniform2f(U.shAxis, ...axis(pts.shL, pts.shR));
+  f1('shHalf', half); f1('kSh', val('shoulders'));
+  f1('torso', Math.max(half, pts.hipL ? dist(m, mid(pts.hipL, pts.hipR)) : half*2.6));
+  const zero = { x:0, y:0 };
+  v2('a1', pts.shL); v2('b1', pts.elL ?? zero); f1('kA1', pts.elL ? val('biceps') : 0);
+  v2('a2', pts.shR); v2('b2', pts.elR ?? zero); f1('kA2', pts.elR ? val('biceps') : 0);
+  if (pts.jawL) {
+    v2('jMid', mid(pts.jawL, pts.jawR)); gl.uniform2f(U.jAxis, ...axis(pts.jawL, pts.jawR));
+    f1('jHalf', dist(pts.jawL, pts.jawR)/2); f1('kJ', val('jaw'));
+  } else { f1('jHalf', 1); f1('kJ', 0); }
+  gl.viewport(0, 0, source.width, source.height);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  drawOverlay();
+}
+
+function drawOverlay() {
+  const o = $('overlay'), c = o.getContext('2d');
+  o.width = source.width; o.height = source.height;
+  if (!$('showPoints').checked) return;
+  const r = Math.max(3, source.width/170);
+  c.strokeStyle = c.fillStyle = '#e2471f'; c.lineWidth = r/2;
+  for (const [a, b] of [['shL','shR'],['hipL','hipR'],['shL','elL'],['shR','elR'],['jawL','jawR'],['cheekL','cheekR']]) {
+    if (!pts[a] || !pts[b]) continue;
+    c.beginPath(); c.moveTo(pts[a].x, pts[a].y); c.lineTo(pts[b].x, pts[b].y); c.stroke();
+    for (const q of [pts[a], pts[b]]) { c.beginPath(); c.arc(q.x, q.y, r, 0, 7); c.fill(); }
+  }
+}
+
+/* ---------- Page behaviour ---------- */
+function status(text, error = false) { $('status').textContent = text; $('status').classList.toggle('error', error); }
+
+function setLevel(level) {
+  for (const id of SLIDERS) $(id).value = auto[id] * level;
+  for (const b of $('levels').children) b.setAttribute('aria-pressed', String(+b.dataset.level === level));
+  readouts(); render();
+}
+function readouts() { for (const id of SLIDERS) $('o' + id[0].toUpperCase() + id.slice(1)).textContent = '+' + (+$(id).value).toFixed(1) + '%'; }
+function setView(after) {
+  showAfter = after;
+  $('after').setAttribute('aria-pressed', String(after)); $('before').setAttribute('aria-pressed', String(!after));
+  render();
+}
+
+function show(img, points) {
+  source = img; pts = points; auto = calculate(points);
+  $('view').width = img.width; $('view').height = img.height;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  $('mRatio').textContent = auto.ratio ? auto.ratio.toFixed(2) : 'Hips not visible';
+  $('mJaw').textContent = auto.jawRatio ? auto.jawRatio.toFixed(2) : 'Face not found';
+  $('jaw').disabled = !points.jawL; $('biceps').disabled = !(points.elL || points.elR);
+  $('drop').hidden = true; $('photo').hidden = false; $('controls').hidden = false;
+  setView(true); setLevel(1);
+  const torso = points.hipL ? dist(mid(points.shL, points.shR), mid(points.hipL, points.hipR)) : 0;
+  status(torso && dist(points.shL, points.shR) < torso*0.45
+    ? 'You look turned to the side. A photo facing the camera will give a better result.'
+    : 'Done. Adjust the sliders if anything looks off.');
+}
+
+async function open(file) {
+  if (!file) return;
+  const mine = ++job;
+  try {
+    status('Measuring your photo. The first one takes longer while the model loads.');
+    let bmp;
+    try { bmp = await createImageBitmap(file); }
+    catch { if (mine === job) status('This file could not be opened. Try a JPG or PNG.', true); return; }
+    const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const img = document.createElement('canvas');
+    img.width = Math.round(bmp.width*k); img.height = Math.round(bmp.height*k);
+    img.getContext('2d').drawImage(bmp, 0, 0, img.width, img.height);
+    const found = await findPoints(img);
+    if (mine !== job) return;
+    if (!found) { status('Both shoulders need to be visible. Try a clear photo facing the camera.', true); return; }
+    show(img, found);
+  } catch (e) {
+    console.error(e);
+    if (mine === job) status('The measuring model did not load. Check your connection and try again.', true);
+  }
+}
+
+function demoFigure() {
+  const c = document.createElement('canvas'); c.width = 800; c.height = 1000;
+  const g = c.getContext('2d');
+  g.fillStyle = '#cfd8d3'; g.fillRect(0, 0, 800, 1000);
+  g.strokeStyle = '#b7c3bc'; g.lineWidth = 2;
+  for (let i = 0; i <= 800; i += 50) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 1000); g.stroke(); }
+  for (let i = 0; i <= 1000; i += 50) { g.beginPath(); g.moveTo(0, i); g.lineTo(800, i); g.stroke(); }
+  const limb = (col, w, ...p) => { g.strokeStyle = col; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); p.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); };
+  const skin = '#b98260', shirt = '#24483f', trousers = '#29313c';
+  limb(trousers, 82, [360,660], [350,1000]); limb(trousers, 82, [440,660], [450,1000]);
+  limb(skin, 52, [292,322], [246,490], [226,640]); limb(skin, 52, [508,322], [554,490], [574,640]);
+  limb(skin, 66, [400,215], [400,290]);
+  g.fillStyle = shirt; g.beginPath(); g.moveTo(355,272); g.lineTo(445,272);
+  g.bezierCurveTo(500,280,540,290,544,335); g.lineTo(528,405); g.lineTo(484,392); g.lineTo(480,670); g.lineTo(320,670); g.lineTo(316,392); g.lineTo(272,405); g.lineTo(256,335);
+  g.bezierCurveTo(260,290,300,280,355,272); g.fill();
+  g.fillStyle = skin; g.beginPath(); g.moveTo(336,130); g.bezierCurveTo(336,50,464,50,464,130); g.lineTo(456,195); g.quadraticCurveTo(440,238,400,244); g.quadraticCurveTo(360,238,344,195); g.fill();
+  g.fillStyle = '#2b1d16'; g.beginPath(); g.moveTo(330,135); g.bezierCurveTo(320,30,480,30,470,135); g.quadraticCurveTo(440,92,400,96); g.quadraticCurveTo(360,92,330,135); g.fill();
+  for (const x of [374,426]) { g.beginPath(); g.arc(x, 142, 5, 0, 7); g.fill(); }
+  limb('#2b1d16', 4, [382,206], [418,206]); limb('#925f43', 4, [400,150], [395,176], [404,178]);
+  return c;
+}
+const demoPoints = () => ({
+  shL:{x:508,y:320}, shR:{x:292,y:320}, elL:{x:554,y:490}, elR:{x:246,y:490}, hipL:{x:462,y:650}, hipR:{x:338,y:650},
+  nose:{x:400,y:170}, jawL:{x:453,y:203}, jawR:{x:347,y:203}, cheekL:{x:463,y:150}, cheekR:{x:337,y:150}
+});
+
+$('choose').onclick = $('another').onclick = () => $('file').click();
+$('file').onchange = e => { open(e.target.files[0]); e.target.value = ''; };
+$('demo').onclick = () => { job++; show(demoFigure(), demoPoints()); };
+$('before').onclick = () => setView(false);
+$('after').onclick = () => setView(true);
+$('levels').onclick = e => { if (e.target.dataset.level) setLevel(+e.target.dataset.level); };
+$('showPoints').onchange = render;
+for (const id of SLIDERS) $(id).oninput = () => {
+  for (const b of $('levels').children) b.setAttribute('aria-pressed', 'false');
+  readouts(); setView(true);
+};
+$('download').onclick = () => {
+  setView(true);
+  $('view').toBlob(b => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'wider-frame-edit.jpg'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/jpeg', 0.94);
+};
+document.addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('over'); });
+document.addEventListener('dragleave', () => $('stage').classList.remove('over'));
+document.addEventListener('drop', e => { e.preventDefault(); $('stage').classList.remove('over'); open(e.dataTransfer.files[0]); });
+
+if (gl) setupGL();
+else { status('This browser does not support WebGL, which this page needs.', true); $('choose').disabled = $('demo').disabled = true; }
+</script>
+</body>
+</html>
