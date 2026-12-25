@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wider Frame: Characters</title>
+<style>
+  :root { --bg:#e6eae7; --panel:#f6f8f6; --ink:#17201d; --soft:#55625c; --line:#b9c3bd; --hot:#c93a12; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif; }
+  main { max-width:1120px; margin:auto; padding:32px 20px 56px; }
+  h1 { font-size:clamp(34px,6vw,60px); line-height:1; margin:0 0 10px; font-stretch:condensed; letter-spacing:-.02em; text-wrap:balance; }
+  header p { margin:0 0 26px; max-width:56ch; color:var(--soft); }
+  .work { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:24px; align-items:start; }
+  .stage { min-height:460px; display:grid; place-items:center; background:var(--panel); border:1px solid var(--line); padding:14px; }
+  .stage.over { outline:3px solid var(--hot); }
+  #drop { text-align:center; padding:20px; }
+  #drop p { color:var(--soft); margin:12px 0; }
+  .photo { position:relative; line-height:0; }
+  .photo { align-self:end; }   /* feet stay put, so extra height shows at the top */
+  .photo canvas { display:block; }
+  #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  button { font:inherit; color:var(--ink); background:transparent; border:1px solid var(--ink); padding:9px 15px; min-height:44px; cursor:pointer; }
+  button:hover:not(:disabled) { background:#d5dcd8; }
+  button.main, button[aria-pressed=true] { background:var(--ink); color:#fff; }
+  button.main:hover:not(:disabled), button[aria-pressed=true]:hover { background:#33423c; }
+  button:disabled { opacity:.4; cursor:default; }
+  :focus-visible { outline:3px solid var(--hot); outline-offset:2px; }
+  .row { display:flex; }
+  .row button { flex:1; padding-inline:6px; }
+  .row button + button { border-left:0; }
+  #levels { flex-wrap:wrap; }
+  #levels [data-level=frame] { flex:1 0 100%; border-left:1px solid var(--ink); border-top:0; }
+  aside { display:grid; gap:20px; }
+  h2 { font-size:17px; margin:0 0 8px; }
+  dl { display:grid; grid-template-columns:1fr auto; gap:5px 12px; margin:0; }
+  dt { color:var(--soft); } dd { margin:0; font-variant-numeric:tabular-nums; }
+  .slider { display:grid; grid-template-columns:1fr auto; margin-bottom:10px; }
+  .slider input { grid-column:1/-1; width:100%; accent-color:var(--hot); height:28px; }
+  output { font-variant-numeric:tabular-nums; }
+  .check { display:flex; gap:9px; align-items:center; }
+  .check input { width:19px; height:19px; accent-color:var(--hot); }
+  #status { min-height:24px; margin:12px 0 0; }
+  #status.error { color:#a32608; }
+  .actions { display:grid; gap:8px; }
+  footer { margin-top:28px; color:var(--soft); font-size:14px; max-width:75ch; }
+  @media (max-width:800px) { .work { grid-template-columns:minmax(0,1fr); } .stage { min-height:320px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Build a wider frame</h1>
+    <p>Push the shoulders, clavicles, torso, arms and face as far as you like.</p>
+  </header>
+
+  <div class="work">
+    <section>
+      <div class="stage" id="stage">
+        <div class="photo" id="photo">
+          <canvas id="view" role="img" aria-label="Drawn character"></canvas>
+          <canvas id="overlay" aria-hidden="true"></canvas>
+        </div>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+
+    <aside id="controls">
+      <div class="row" role="group" aria-label="Compare">
+        <button id="before" aria-pressed="false">Before</button>
+        <button id="after" aria-pressed="true">After</button>
+      </div>
+      <div>
+        <h2>Measurements</h2>
+        <dl>
+          <dt>Shoulder to hip ratio</dt><dd id="mRatio"></dd>
+          <dt>Jaw to cheekbone ratio</dt><dd id="mJaw"></dd>
+          <dt>Bideltoid width (estimate)</dt><dd id="mDelt"></dd>
+        </dl>
+      </div>
+      <div>
+        <h2>Strength</h2>
+        <div class="row" role="group" aria-label="Strength" id="levels">
+          <button data-level="1" aria-pressed="false">Subtle</button>
+          <button data-level="2" aria-pressed="true">Auto</button>
+          <button data-level="4" aria-pressed="false">Strong</button>
+          <button data-level="max" aria-pressed="false">Max</button>
+          <button data-level="frame" aria-pressed="false">Big frame</button>
+        </div>
+      </div>
+      <div>
+        <h2>Fine-tune</h2>
+        <label class="slider">Shoulders <output id="oShoulders"></output><input type="range" id="shoulders" min="0" max="200" step="1"></label>
+        <label class="slider">Clavicles <output id="oClavicles"></output><input type="range" id="clavicles" min="-30" max="200" step="1"></label>
+        <label class="slider">Torso length <output id="oTorso"></output><input type="range" id="torso" min="0" max="200" step="1"></label>
+        <label class="slider">Whole arms <output id="oArms"></output><input type="range" id="arms" min="0" max="200" step="1"></label>
+        <label class="slider">Face and jaw <output id="oJaw"></output><input type="range" id="jaw" min="0" max="200" step="1"></label>
+        <label class="check"><input type="checkbox" id="showPoints"> Show measuring points (on Before)</label>
+      </div>
+      <div class="actions">
+        <button class="main" id="download">Download image</button>
+      </div>
+    </aside>
+  </div>
+  <footer>Drawn characters only.</footer>
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const SLIDERS = ['shoulders', 'arms', 'jaw'];      // set automatically
+const EXTRAS = ['clavicles', 'torso'];             // start at 0, only the person or a fixed look changes them
+const ALL_SLIDERS = [...SLIDERS, ...EXTRAS];
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mid = (a, b) => ({ x:(a.x+b.x)/2, y:(a.y+b.y)/2 });
+const dist = (a, b) => Math.hypot(a.x-b.x, a.y-b.y);
+
+let source = null;   // canvas holding the original photo
+let pts = null;      // body points in photo pixels
+let layers = null;   // background, body and arms, see splitLayers
+let auto = null;     // calculated widening, in percent
+let showAfter = true;
+
+/* ---------- Calculating how much to widen ---------- */
+function calculate(p) {
+  const shoulder = dist(p.shL, p.shR);
+  const ratio = p.hipL ? shoulder / dist(p.hipL, p.hipR) : null;
+  const jaw = p.jawL ? dist(p.jawL, p.jawR) / dist(p.cheekL, p.cheekR) : null;
+  // Aim for a 2.0 joint-to-joint shoulder:hip ratio, going only part of the way there.
+  const shoulders = ratio ? clamp((2.0/ratio - 1) * 50, 6, 15) : 10;
+  return {
+    ratio, jawRatio:jaw,
+    shoulders,
+    arms: p.elL || p.elR ? clamp(shoulders * 1.5, 10, 22) : 0,   // arms keep pace with shoulders
+    jaw: jaw ? clamp((0.92/jaw - 1) * 60, 3, 9) : 0
+  };
+}
+
+/* ---------- Splitting the photo into background, body and arms ---------- */
+const smooth = (a, b, x) => { const t = clamp((x-a)/(b-a), 0, 1); return t*t*(3-2*t); };
+
+function boxBlur(src, w, h, r) {
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) {
+    let sum = 0, n = 0; const o = y*w;
+    for (let x = 0; x < Math.min(r, w); x++) { sum += src[o+x]; n++; }
+    for (let x = 0; x < w; x++) {
+      if (x+r < w) { sum += src[o+x+r]; n++; }
+      if (x-r-1 >= 0) { sum -= src[o+x-r-1]; n--; }
+      tmp[o+x] = sum/n;
+    }
+  }
+  const sums = new Float32Array(w); let n = 0;
+  for (let y = 0; y < Math.min(r, h); y++) { n++; for (let x = 0; x < w; x++) sums[x] += tmp[y*w+x]; }
+  for (let y = 0; y < h; y++) {
+    if (y+r < h) { n++; const o = (y+r)*w; for (let x = 0; x < w; x++) sums[x] += tmp[o+x]; }
+    if (y-r-1 >= 0) { n--; const o = (y-r-1)*w; for (let x = 0; x < w; x++) sums[x] -= tmp[o+x]; }
+    const o = y*w; for (let x = 0; x < w; x++) out[o+x] = sums[x]/n;
+  }
+  return out;
+}
+
+// The model's outline is coarse. A guided filter pulls it onto the real edges in the photo.
+function refineMask(mask, rgba, w, h) {
+  const n = w*h, r = Math.max(2, Math.round(Math.max(w, h)/130)), I = new Float32Array(n), II = new Float32Array(n), IM = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const g = (rgba[i*4]*0.3 + rgba[i*4+1]*0.59 + rgba[i*4+2]*0.11)/255; I[i] = g; II[i] = g*g; IM[i] = g*mask[i]; }
+  const mI = boxBlur(I, w, h, r), mM = boxBlur(mask, w, h, r), mII = boxBlur(II, w, h, r), mIM = boxBlur(IM, w, h, r);
+  let a = new Float32Array(n), b = new Float32Array(n);
+  for (let i = 0; i < n; i++) { a[i] = (mIM[i] - mI[i]*mM[i])/(mII[i] - mI[i]*mI[i] + 0.006); b[i] = mM[i] - a[i]*mI[i]; }
+  a = boxBlur(a, w, h, r); b = boxBlur(b, w, h, r);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = mask[i] > 0.97 ? 1 : mask[i] < 0.03 ? 0 : Math.max(smooth(0.25, 0.75, a[i]*I[i] + b[i]), smooth(0.6, 0.9, mask[i]));
+  return out;
+}
+
+// Fills pixels where known = 0 with a smooth blend of the known colours around them.
+function fillSmooth(rgba, known, w, h) {
+  const levels = [{ w, h, c:new Float32Array(w*h*3), k:new Float32Array(w*h) }];
+  for (let i = 0; i < w*h; i++) if (known[i]) { levels[0].k[i] = 1; for (let j = 0; j < 3; j++) levels[0].c[i*3+j] = rgba[i*4+j]; }
+  while (levels.at(-1).w > 1 || levels.at(-1).h > 1) {
+    const p = levels.at(-1), W = (p.w+1)>>1, H = (p.h+1)>>1, q = { w:W, h:H, c:new Float32Array(W*H*3), k:new Float32Array(W*H) };
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+      const i = y*p.w+x, k = p.k[i]; if (!k) continue;
+      const o = (y>>1)*W + (x>>1); q.k[o] += k;
+      for (let j = 0; j < 3; j++) q.c[o*3+j] += p.c[i*3+j]*k;
+    }
+    for (let i = 0; i < W*H; i++) if (q.k[i]) { for (let j = 0; j < 3; j++) q.c[i*3+j] /= q.k[i]; q.k[i] = Math.min(1, q.k[i]); }
+    levels.push(q);
+  }
+  for (let l = levels.length-2; l >= 0; l--) {
+    const p = levels[l], q = levels[l+1];
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+      const i = y*p.w+x, k = p.k[i]; if (k >= 1) continue;
+      const fx = clamp((x-0.5)/2, 0, q.w-1), fy = clamp((y-0.5)/2, 0, q.h-1), x0 = fx|0, y0 = fy|0, x1 = Math.min(x0+1, q.w-1), y1 = Math.min(y0+1, q.h-1), u = fx-x0, v = fy-y0;
+      for (let j = 0; j < 3; j++) {
+        const up = (q.c[(y0*q.w+x0)*3+j]*(1-u) + q.c[(y0*q.w+x1)*3+j]*u)*(1-v) + (q.c[(y1*q.w+x0)*3+j]*(1-u) + q.c[(y1*q.w+x1)*3+j]*u)*v;
+        p.c[i*3+j] = p.c[i*3+j]*k + up*(1-k);
+      }
+      p.k[i] = 1;
+    }
+  }
+  return levels[0].c;
+}
+
+// Centre line and measured thickness of the arm on one side of the picture (-1 left, 1 right).
+function armShape(p, side, alpha, w, h) {
+  const m = mid(p.shL, p.shR), first = (p.shL.x < m.x) === (side < 0);
+  const [sh, el, wr] = first ? [p.shL, p.elL, p.wrL] : [p.shR, p.elR, p.wrR];
+  if (!el) return null;
+  const up = dist(sh, el), low = wr ? dist(el, wr) : 0;
+  const on = (a, b, t) => ({ x:a.x + (b.x-a.x)*t, y:a.y + (b.y-a.y)*t });
+  // Walk outward, away from the body, until the outline ends.
+  const reach = (q, a, b, lo, hi) => {
+    const d = dist(a, b) || 1; let nx = -(b.y-a.y)/d, ny = (b.x-a.x)/d; if (nx*side < 0) { nx = -nx; ny = -ny; }
+    for (let r = 1; r < up*hi; r++) {
+      const x = Math.round(q.x + nx*r), y = Math.round(q.y + ny*r);
+      if (x < 0 || y < 0 || x >= w || y >= h || alpha[y*w+x] < 0.5) return Math.max(r, up*lo);
+    }
+    return up*hi;
+  };
+  const upper = reach(on(sh, el, 0.55), sh, el, 0.11, 0.28), joint = reach(sh, sh, el, 0.18, 0.32);
+  const fore = wr ? reach(on(el, wr, 0.4), el, wr, 0.1, 0.24) : upper;
+  const hand = wr ? on(el, wr, 1.4) : el, tip = wr ? on(el, wr, 1.75) : el;
+  const palm = wr ? Math.min(reach(hand, el, wr, 0.09, 0.24), low*0.32) : upper;
+  const hipHalf = p.hipL ? dist(p.hipL, p.hipR)/2 : 0;
+  const front = wr && Math.min((el.x-m.x)*side, (wr.x-m.x)*side) < hipHalf*1.1;   // arm crosses the body
+  return { side, pts:[sh, el, wr ?? el, hand], tip, r:[joint, Math.max(upper, fore), fore, palm], up, front };
+}
+
+// How strongly each pixel belongs to an arm. "cover" keeps some shoulder under the arm so no seam opens.
+function armWeights(arm, w, h, rgba, weight, cover, near) {
+  const [a, b, c] = arm.pts, chain = [[a, b], [b, c], [c, arm.tip]], F = Math.max(1.5, arm.up*0.05), R = Math.max(...arm.r)*3;
+  const xs = [a.x, b.x, c.x, arm.tip.x], ys = [a.y, b.y, c.y, arm.tip.y];
+  const x0 = Math.max(0, Math.min(...xs)-R|0), x1 = Math.min(w-1, Math.max(...xs)+R|0), y0 = Math.max(0, Math.min(...ys)-R|0), y1 = Math.min(h-1, Math.max(...ys)+R|0);
+  // Average arm colour at steps along the centre line, to tell an arm from shorts or a shirt it touches.
+  const STEPS = 12, tone = chain.map(([p, q], s) => Array.from({ length:STEPS+1 }, (_, k) => {
+    const cx = p.x + (q.x-p.x)*k/STEPS, cy = p.y + (q.y-p.y)*k/STEPS, r = Math.max(2, arm.r[Math.min(s+1, 3)]*0.35|0), sum = [0, 0, 0]; let n = 0;
+    for (let y = Math.max(0, cy-r|0); y <= Math.min(h-1, cy+r); y += 2) for (let x = Math.max(0, cx-r|0); x <= Math.min(w-1, cx+r); x += 2) { const i = ((y|0)*w + (x|0))*4; for (let j = 0; j < 3; j++) sum[j] += rgba[i+j]; n++; }
+    return n ? sum.map(v => v/n) : null;
+  }));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    let best = 1e9, down = 0, off = 0;
+    for (let s = 0; s < 3; s++) {
+      const [p, q] = chain[s], dx = q.x-p.x, dy = q.y-p.y, t = clamp(((x-p.x)*dx + (y-p.y)*dy)/(dx*dx+dy*dy || 1), 0, 1);
+      const ex = x-p.x-dx*t, ey = y-p.y-dy*t, d = Math.hypot(ex, ey), rad = arm.r[s]*(1-t) + arm.r[s+1]*t;
+      const out = d > 0 ? ex*arm.side/d : 0, loose = arm.front ? 1 : 1 + 1.6*smooth(0.1, 0.6, out);
+      const edge = d - rad*(s === 0 ? 1.05 : 1.15)*loose;
+      if (edge < best) {
+        best = edge; down = s ? 1 : smooth(0.15, 0.5, t); off = 0;
+        const c = tone[s][Math.round(t*STEPS)], i = (y*w+x)*4;
+        if (c && d > rad*0.4 && out < 0.3) off = smooth(45, 90, Math.hypot(rgba[i]-c[0], rgba[i+1]-c[1], rgba[i+2]-c[2]))*down;
+      }
+    }
+    const i = y*w+x;
+    if (down && best < arm.up*0.35) near[i] = 1;
+    if (off) best = Math.max(best, F*off);
+    weight[i] = Math.max(weight[i], 1 - smooth(0, F, best));
+    cover[i] = Math.max(cover[i], 1 - smooth(-3*F*(1-down), F - 3*F*(1-down), best));
+  }
+}
+
+// Builds everything the renderer needs from the photo and the model's person mask.
+function splitLayers(img, mask, p) {
+  const w = img.width, h = img.height, n = w*h, rgba = img.getContext('2d').getImageData(0, 0, w, h).data;
+  const alpha = refineMask(mask, rgba, w, h);
+  const arms = [-1, 1].map(side => armShape(p, side, alpha, w, h));
+  const weights = [0, 1].map(() => new Float32Array(n)), cover = new Float32Array(n), near = new Uint8Array(n);
+  arms.forEach((arm, i) => arm && armWeights(arm, w, h, rgba, weights[i], cover, near));
+  // Beside the arms, drop slivers too thin to be a real body part (bits of background or skin between arm and waist).
+  const up = Math.max(...arms.map(arm => arm ? arm.up : 0));
+  if (up) {
+    const R = Math.max(2, Math.round(up*0.07)), tidy = (value, apply) => {
+      const bin = new Float32Array(n); for (let i = 0; i < n; i++) bin[i] = alpha[i]*value(i) > 0.5 ? 1 : 0;
+      const core = boxBlur(bin, w, h, R); for (let i = 0; i < n; i++) core[i] = core[i] > 0.97 ? 1 : 0;
+      const grown = boxBlur(core, w, h, R+1); for (let i = 0; i < n; i++) if (near[i] && grown[i] < 0.002) apply(i);
+    };
+    tidy(i => 1-cover[i], i => { cover[i] = 1; });
+    tidy(i => weights[0][i], i => { weights[0][i] = 0; });
+    tidy(i => weights[1][i], i => { weights[1][i] = 0; });
+  }
+  const parts = new Uint8Array(n*4), owner = new Uint8Array(n*4), solid = new Uint8Array(n);
+  const box = { left:w, right:0, top:h };
+  for (let i = 0; i < n; i++) {
+    const A = alpha[i]*255, [l, r] = [weights[0][i], weights[1][i]], o = i*4;
+    parts[o] = A*(1-cover[i]); parts[o+1] = A*l; parts[o+2] = A*r; parts[o+3] = 255;
+    owner[o] = l*255; owner[o+1] = r*255; owner[o+3] = 255;
+    solid[i] = alpha[i] > 0.92 ? 1 : 0;
+    if (alpha[i] > 0.5) { const x = i%w, y = i/w|0; if (x < box.left) box.left = x; if (x > box.right) box.right = x; if (y < box.top) box.top = y; }
+  }
+  // Clean edge colours, so no old background shows around the moved person.
+  const edge = fillSmooth(rgba, solid, w, h), front = new Uint8Array(n*4);
+  for (let i = 0; i < n; i++) { for (let j = 0; j < 3; j++) front[i*4+j] = solid[i] ? rgba[i*4+j] : edge[i*3+j]; front[i*4+3] = 255; }
+  return { arms, box, images:{ photo:new Uint8Array(rgba), back:new Uint8Array(demoFigure(true, false).getContext('2d').getImageData(0, 0, w, h).data), front, parts, owner } };
+}
+
+/* ---------- Morphing: for each output pixel, find where each layer's pixel came from ---------- */
+const FRAG = `
+precision highp float;
+varying vec2 uv;
+uniform sampler2D photo, back, front, parts, owner;
+uniform vec2 size; uniform float headroom, pad;     // canvas added on top, and on each side
+uniform vec2 shMid; uniform float shHalf, tilt, torso, kSh, kCl;
+uniform float lift; uniform vec2 band;              // added torso length; part of the torso that stretches
+uniform vec2 a1, b1, c1, d1, a2, b2, c2, d2; uniform vec4 r1, r2; uniform float kA1, kA2;
+uniform vec2 jMid, jAxis; uniform float jHalf, kJ;
+
+float level(float a, float b, float x) { return smoothstep(a, b, x); }
+
+// Widening. Body and arms move together around the shoulder; lower down the body tapers and the arm stays whole.
+vec2 widen(vec2 p, bool isArm) {
+  float x = (p.x - shMid.x) / shHalf, y = (p.y - shMid.y + lift) / shHalf - tilt * clamp(x, -1.2, 1.2);
+  float ax = abs(x), up = level(-.8, -.1, y), hang = level(.55, 1.3, y);
+  float body = up * (kSh * (1. - level(.6, max(torso / shHalf, 1.2), y)) + kCl * (1. - level(.5, 1.6, y)));
+  float k = kSh + kCl, lo = 0., hi = ax + 1.;
+  if (k == 0. && kSh == 0.) return p;
+  for (int i = 0; i < 22; i++) {
+    float s = (lo + hi) * .5, r = level(.2, 1., s);
+    float move = isArm ? k * mix(up * r, 1., max(hang, level(1., 1.5, s))) : body * r;
+    if (s + move < ax) lo = s; else hi = s;
+  }
+  return vec2(shMid.x + sign(x) * (lo + hi) * .5 * shHalf, p.y);
+}
+vec2 lengthen(vec2 p) {
+  if (lift <= 0. || p.y >= band.y) return p;
+  if (p.y <= band.x - lift) return vec2(p.x, p.y + lift);
+  return vec2(p.x, mix(band.x, band.y, (p.y - band.x + lift) / (band.y - band.x + lift)));
+}
+// The whole face widens, most at the jaw and least at the top of the head.
+vec2 face(vec2 p) {
+  if (kJ <= 0.) return p;
+  vec2 d = p - jMid; float x = dot(d, jAxis) / jHalf, y = dot(d, vec2(-jAxis.y, jAxis.x)) / jHalf;
+  float k = kJ * mix(.4, 1., level(-2.4, -.2, y)) * (1. - level(.8, 1.8, y));
+  if (k <= 0.) return p;
+  float ax = abs(x), lo = 0., hi = ax;
+  for (int i = 0; i < 20; i++) { float s = (lo + hi) * .5; if (s + k * pow(min(s, 1.35), 1.3) < ax) lo = s; else hi = s; }
+  return p + jAxis * sign(x) * ((lo + hi) * .5 - ax) * jHalf;
+}
+vec4 nearest(vec2 p, vec2 a, vec2 b) {
+  vec2 ab = b - a; float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1.), 0., 1.);
+  vec2 c = a + ab * t; return vec4(c, length(p - c), t);
+}
+vec2 unit(vec2 v) { return v / max(length(v), 1.); }
+// Scales deltoid, upper arm, forearm and hand evenly around the arm's centre line.
+vec2 thicken(vec2 p, float side, vec2 a, vec2 b, vec2 c, vec2 d, vec4 r, float k) {
+  if (k <= 0.) return p;
+  vec4 u = nearest(p, a, b), f = nearest(p, b, c), h = nearest(p, c, d);
+  float near = min(u.z, min(f.z, h.z));
+  vec3 w = exp(-(vec3(u.z, f.z, h.z) - near) / (r.y * .35)); w /= w.x + w.y + w.z;
+  vec2 centre = u.xy * w.x + f.xy * w.y + h.xy * w.z, q = p - centre;
+  float rad = mix(r.x, r.y, u.w) * w.x + mix(r.y, r.z, f.w) * w.y + mix(r.z, r.w, h.w) * w.z;
+  vec2 along = unit(b - a) * w.x + unit(c - b) * w.y + unit(d - c) * w.z, o = vec2(side, 0.);
+  o -= along * dot(o, along) / max(dot(along, along), .01);
+  float free = w.x * level(.3, .7, u.w) + w.y + w.z;                 // 0 at the shoulder, 1 further down
+  vec2 src = centre + (q - o * k * rad * mix(1., .6, free)) / (1. + k);
+  return mix(p, src, mix(level(-1., 0., q.x * side / rad), 1., free)); // stay joined to the chest
+}
+float inside(vec2 p) { vec2 e = min(p, size - p); return clamp(min(e.x, e.y) + .5, 0., 1.); }
+// Extra canvas is made by gently stretching only the outer part of the background.
+float ease(float x, float extra, float zone) {
+  if (extra <= 0. || x >= zone) return x;
+  float t = (x + extra) / (zone + extra), e = min(extra / zone, .8);
+  return zone * (e * t * t + (1. - e) * t);
+}
+void main() {
+  vec2 p = vec2(uv.x * (size.x + 2. * pad) - pad, (1. - uv.y) * (size.y + headroom) - headroom);
+  vec2 g = vec2(ease(p.x, pad, size.x * .35), ease(p.y, headroom, size.y * .45));
+  if (p.x > size.x * .5) g.x = size.x - ease(size.x - p.x, pad, size.x * .35);
+  vec2 b = face(lengthen(widen(p, false)));
+  vec2 m = widen(p, true) + vec2(0., lift);
+  vec2 l = thicken(m, -1., a1, b1, c1, d1, r1, kA1), r = thicken(m, 1., a2, b2, c2, d2, r2, kA2);
+  float mb = level(.3, 1.5, distance(b, p)), ml = level(.3, 1.5, distance(l, p)), mr = level(.3, 1.5, distance(r, p));
+  vec2 own = texture2D(owner, p / size).rg;
+  // Where nothing moved, show the untouched photo.
+  float keep = (1. - mix(mix(mb, ml, own.r), mr, own.g)) * (1. - level(.2, 1., distance(g, p))) * inside(p);
+  vec3 c = mix(texture2D(back, g / size).rgb, texture2D(front, b / size).rgb, texture2D(parts, b / size).r * inside(b));
+  c = mix(c, texture2D(photo, p / size).rgb, keep);
+  c = mix(c, texture2D(front, l / size).rgb, texture2D(parts, l / size).g * inside(l) * ml);
+  c = mix(c, texture2D(front, r / size).rgb, texture2D(parts, r / size).b * inside(r) * mr);
+  gl_FragColor = vec4(c, 1.);
+}`;
+const TEXTURES = ['photo', 'back', 'front', 'parts', 'owner'];
+const gl = $('view').getContext('webgl', { preserveDrawingBuffer:true });
+const U = {};
+function setupGL() {
+  const prog = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, 'attribute vec2 pos; varying vec2 uv; void main(){ uv = pos*.5+.5; gl_Position = vec4(pos,0,1); }'], [gl.FRAGMENT_SHADER, FRAG]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(prog, s);
+  }
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'pos');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const count = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < count; i++) { const n = gl.getActiveUniform(prog, i).name; U[n] = gl.getUniformLocation(prog, n); }
+  TEXTURES.forEach((name, i) => {
+    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.uniform1i(U[name], i);
+    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  });
+}
+
+// Axis always runs left to right in the image, so "down" points towards the feet.
+function axis(a, b) {
+  if (a.x > b.x) [a, b] = [b, a];
+  const d = dist(a, b) || 1;
+  return [(b.x-a.x)/d, (b.y-a.y)/d];
+}
+
+const torsoLength = () => pts.hipL ? Math.abs(mid(pts.hipL, pts.hipR).y - mid(pts.shL, pts.shR).y) : 0;
+
+// Everything the warp needs for a set of strengths (1 = +100%).
+function geometry(v) {
+  const m = mid(pts.shL, pts.shR), half = dist(pts.shL, pts.shR)/2, T = torsoLength(), { arms, box } = layers;
+  const w = source.width, h = source.height, lift = Math.round(T*v.torso);
+  const headroom = Math.max(0, Math.ceil(lift - Math.max(0, box.top - h*0.02)));
+  let pad = 0;
+  for (const [i, gap] of [box.left, w - 1 - box.right].entries()) {
+    if (gap < w*0.01) continue;                    // already cut off by the photo's edge
+    const grow = arms[i] ? 2*v.arms*Math.max(...arms[i].r) : 0;
+    pad = Math.max(pad, Math.ceil((v.shoulders + Math.max(0, v.clavicles))*half + grow - gap + w*0.02));
+  }
+  return { m, half, lift, headroom, pad, torso:T || half*2.6, band:[m.y + T*0.27, m.y + T*0.88] };
+}
+const strengths = on => Object.fromEntries(ALL_SLIDERS.map(id => [id, on && !$(id).disabled ? $(id).value/100 : 0]));
+
+// Before and after share one display scale, so added size is visible.
+function layout() {
+  if (!source) return;
+  const g = geometry(strengths(true)), h = source.height + g.headroom;
+  const k = Math.min(1, ($('stage').clientWidth - 28)/(source.width + 2*g.pad), innerHeight*0.74/h);
+  $('view').style.width = $('view').width*k + 'px';
+  $('stage').style.minHeight = h*k + 30 + 'px';
+}
+addEventListener('resize', layout);
+
+function render() {
+  if (!source || !pts) return;
+  const v = strengths(showAfter), g = geometry(v);
+  const v2 = (n, p) => gl.uniform2f(U[n], p.x, p.y), f1 = (n, x) => gl.uniform1f(U[n], x);
+  const shoulder = axis(pts.shL, pts.shR);
+  gl.uniform2f(U.size, source.width, source.height); f1('headroom', g.headroom); f1('pad', g.pad);
+  v2('shMid', g.m); f1('shHalf', g.half); f1('tilt', shoulder[1]/Math.max(shoulder[0], 0.3)); f1('torso', g.torso);
+  f1('kSh', v.shoulders); f1('kCl', v.clavicles); f1('lift', g.lift); gl.uniform2f(U.band, ...g.band);
+  layers.arms.forEach((arm, i) => {
+    const n = i + 1;
+    ['a', 'b', 'c', 'd'].forEach((name, j) => v2(name + n, arm ? arm.pts[j] : { x:0, y:0 }));
+    gl.uniform4f(U['r' + n], ...(arm ? arm.r : [1, 1, 1, 1])); f1('kA' + n, arm ? v.arms : 0);
+  });
+  if (pts.jawL) {
+    v2('jMid', mid(pts.jawL, pts.jawR)); gl.uniform2f(U.jAxis, ...axis(pts.jawL, pts.jawR));
+    f1('jHalf', dist(pts.jawL, pts.jawR)/2); f1('kJ', v.jaw);
+  } else { f1('jHalf', 1); f1('kJ', 0); }
+  const w = source.width + 2*g.pad, h = source.height + g.headroom;
+  if ($('view').width !== w) $('view').width = w;
+  if ($('view').height !== h) $('view').height = h;
+  gl.viewport(0, 0, w, h);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  layout(); drawOverlay();
+}
+
+function drawOverlay() {
+  const o = $('overlay'), c = o.getContext('2d');
+  o.width = source.width; o.height = source.height;
+  if (!$('showPoints').checked || showAfter) return;
+  const r = Math.max(3, source.width/170);
+  c.strokeStyle = c.fillStyle = '#e2471f'; c.lineWidth = r/2;
+  for (const [i, j] of [['shL','shR'],['hipL','hipR'],['shL','elL'],['shR','elR'],['elL','wrL'],['elR','wrR'],['jawL','jawR'],['cheekL','cheekR']]) {
+    if (!pts[i] || !pts[j]) continue;
+    const [a, b] = [pts[i], pts[j]];
+    c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+    for (const q of [a, b]) { c.beginPath(); c.arc(q.x, q.y, r, 0, 7); c.fill(); }
+  }
+}
+
+/* ---------- Page behaviour ---------- */
+function status(text, error = false) { $('status').textContent = text; $('status').classList.toggle('error', error); }
+
+let extrasFromLook = false;   // so leaving a look also undoes the extras it set
+// Fixed looks. Big frame: long clavicles, broad ribcage and long torso over unchanged hips.
+const LOOKS = {
+  frame: { shoulders:25, clavicles:40, torso:18, arms:25, jaw:10 },
+  max: { shoulders:200, clavicles:200, torso:200, arms:200, jaw:200 }
+};
+function setLevel(level) {
+  const look = LOOKS[level];
+  for (const id of SLIDERS) $(id).value = look ? look[id] : auto[id] * level;
+  if (look || extrasFromLook) for (const id of EXTRAS) $(id).value = look && !$(id).disabled ? look[id] : 0;
+  extrasFromLook = !!look;
+  for (const b of $('levels').children) b.setAttribute('aria-pressed', String(b.dataset.level === String(level)));
+  readouts(); render();
+}
+const percent = v => (v < 0 ? '\u2212' : '+') + Math.abs(v).toFixed(0) + '%';
+// Estimated width across both deltoids, compared with the original photo.
+function bideltoid() {
+  const v = strengths(true), half = dist(pts.shL, pts.shR)/2;
+  const r = layers.arms.reduce((sum, arm) => sum + (arm ? arm.r[0] : half*0.3), 0)/2/half;
+  return (v.shoulders + v.clavicles + 2*v.arms*r) / (1 + r) * 100;
+}
+function readouts() {
+  for (const id of ALL_SLIDERS) $('o' + id[0].toUpperCase() + id.slice(1)).textContent = percent(+$(id).value);
+  $('mDelt').textContent = percent(bideltoid());
+}
+function setView(after) {
+  showAfter = after;
+  $('after').setAttribute('aria-pressed', String(after)); $('before').setAttribute('aria-pressed', String(!after));
+  render();
+}
+
+function show(img, points, mask) {
+  layers = splitLayers(img, mask, points);
+  source = img; pts = points; auto = calculate(points);
+  $('view').width = img.width; $('view').height = img.height;
+  TEXTURES.forEach((name, i) => {
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, img.width, img.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, layers.images[name]);
+  });
+  layers.images = null;
+  $('mRatio').textContent = auto.ratio ? auto.ratio.toFixed(2) : 'Hips not visible';
+  $('mJaw').textContent = auto.jawRatio ? auto.jawRatio.toFixed(2) : 'Face not found';
+  $('jaw').disabled = !points.jawL; $('arms').disabled = !(points.elL || points.elR);
+  for (const id of EXTRAS) $(id).value = 0;
+  $('torso').disabled = !points.hipL;
+  setView(true); setLevel(2);
+  status('');
+}
+
+function demoFigure(background, figure = true) {
+  const c = document.createElement('canvas'); c.width = 800; c.height = 1000;
+  const g = c.getContext('2d');
+  if (background) {
+  g.fillStyle = '#cfd8d3'; g.fillRect(0, 0, 800, 1000);
+  g.strokeStyle = '#b7c3bc'; g.lineWidth = 2;
+  for (let i = 0; i <= 800; i += 50) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 1000); g.stroke(); }
+  for (let i = 0; i <= 1000; i += 50) { g.beginPath(); g.moveTo(0, i); g.lineTo(800, i); g.stroke(); }
+  }
+  if (!figure) return c;
+  const limb = (col, w, ...p) => { g.strokeStyle = col; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); p.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); };
+  const skin = '#b98260', shirt = '#24483f', trousers = '#29313c';
+  limb(trousers, 82, [360,660], [350,1000]); limb(trousers, 82, [440,660], [450,1000]);
+  limb(skin, 52, [292,322], [246,490], [226,640]); limb(skin, 52, [508,322], [554,490], [574,640]);
+  limb(skin, 66, [400,215], [400,290]);
+  g.fillStyle = shirt; g.beginPath(); g.moveTo(355,272); g.lineTo(445,272);
+  g.bezierCurveTo(500,280,540,290,544,335); g.lineTo(528,405); g.lineTo(484,392); g.lineTo(480,670); g.lineTo(320,670); g.lineTo(316,392); g.lineTo(272,405); g.lineTo(256,335);
+  g.bezierCurveTo(260,290,300,280,355,272); g.fill();
+  g.fillStyle = skin; g.beginPath(); g.moveTo(336,130); g.bezierCurveTo(336,50,464,50,464,130); g.lineTo(456,195); g.quadraticCurveTo(440,238,400,244); g.quadraticCurveTo(360,238,344,195); g.fill();
+  g.fillStyle = '#2b1d16'; g.beginPath(); g.moveTo(330,135); g.bezierCurveTo(320,30,480,30,470,135); g.quadraticCurveTo(440,92,400,96); g.quadraticCurveTo(360,92,330,135); g.fill();
+  for (const x of [374,426]) { g.beginPath(); g.arc(x, 142, 5, 0, 7); g.fill(); }
+  limb('#2b1d16', 4, [382,206], [418,206]); limb('#925f43', 4, [400,150], [395,176], [404,178]);
+  return c;
+}
+const demoPoints = () => ({
+  shL:{x:508,y:320}, shR:{x:292,y:320}, elL:{x:554,y:490}, elR:{x:246,y:490}, wrL:{x:570,y:610}, wrR:{x:230,y:610}, hipL:{x:462,y:650}, hipR:{x:338,y:650},
+  nose:{x:400,y:170}, jawL:{x:453,y:203}, jawR:{x:347,y:203}, cheekL:{x:463,y:150}, cheekR:{x:337,y:150}
+});
+
+function start() {
+  const cut = demoFigure(false).getContext('2d').getImageData(0, 0, 800, 1000).data;
+  show(demoFigure(true), demoPoints(), Float32Array.from({ length:800*1000 }, (_, i) => cut[i*4+3]/255));
+}
+$('before').onclick = () => setView(false);
+$('after').onclick = () => setView(true);
+$('levels').onclick = e => { if (e.target.dataset.level) { setView(true); setLevel(e.target.dataset.level); } };
+$('showPoints').onchange = e => setView(!e.target.checked);
+for (const id of ALL_SLIDERS) $(id).oninput = () => {
+  if (EXTRAS.includes(id)) extrasFromLook = false;
+  for (const b of $('levels').children) b.setAttribute('aria-pressed', 'false');
+  readouts(); setView(true);
+};
+$('download').onclick = () => {
+  setView(true);
+  $('view').toBlob(b => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'wider-frame-character.jpg'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/jpeg', 0.94);
+};
+if (gl) { setupGL(); start(); }
+else status('This browser does not support WebGL, which this page needs.', true);
+</script>
+</body>
+</html>
